@@ -302,7 +302,7 @@ export function draftView(m, r, app) {
       const t = T[key]; const rec = plan.tactics[key]; const cur = D.tactics[key] || rec.choice;
       const why = rec.reason + (rec.record ? ` You are ${rec.record.w}–${rec.record.g - rec.record.w} when you used it (the draft-time win chances added up to ${rec.record.exp.toFixed(1)} wins).` : '');
       return `<div class="tgroup"><h3 title="${esc(why)}">${esc(t.name)} <span class="kit-q">ⓘ</span></h3><div class="topts">${Object.entries(t.opts).map(([k, v]) =>
-        `<button class="topt ${k === cur ? 'on' : ''}" data-action="tactic-set" data-k="${key}" data-v="${k}" title="${k === rec.choice ? 'Suggested. ' + esc(why) : 'Not the suggestion'}">${esc(v)}${k === rec.choice ? ' <span class="star">★</span>' : ''}</button>`).join('')}</div>${pusherRows(key, cur)}</div>`;
+        `<button class="topt ${k === cur ? 'on' : ''}" data-action="tactic-set" data-k="${key}" data-v="${k}" title="${k === rec.choice ? 'Suggested. ' + esc(why) : k === rec.rule ? 'What the rules suggest before your results' : 'Not the suggestion'}">${esc(v)}${k === rec.choice ? ' <span class="star">★</span>' : ''}${k === rec.choice && rec.rule !== rec.choice ? ' <span class="muted small">your results</span>' : ''}</button>`).join('')}</div>${pusherRows(key, cur)}</div>`;
     };
     const tactics = `<div class="tactics-grid">
       <div>${group('focused')}${group('early_jungle')}${group('early_serpen')}${group('early_serpen_top')}</div>
