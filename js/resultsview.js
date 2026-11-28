@@ -3,7 +3,7 @@ import { learner, results, YOUR_WEIGHT } from './learn.js';
 import { esc, table, bar } from './ui.js';
 import { face } from './portraits.js';
 import { pct } from './model.js';
-import { TACTICS } from './gameplan.js';
+import { TACTICS, tacticRecord, LEARN_MIN, LEARN_GAP } from './gameplan.js';
 
 const chips = (m, list) => list.map((c) => `<a class="chip cat-${(m.champs[c]?.cat || 'x').toLowerCase()}" href="#/champ/${c}">${face(c)}${esc(m.champName(c))}</a>`).join('');
 
@@ -28,12 +28,26 @@ export function resultsView(m) {
     .filter((x) => Math.abs(x.adj) >= 0.02).sort((a, b) => b.adj - a.adj);
 
   const withTac = done.filter((r) => r.tactics);
+  const learned = tacticRecord(withTac);
+  const signed = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(0)}`;
   const tacCard = withTac.length ? `<div class="card"><h2>Your record with each tactic</h2>
-    <p class="muted small">From the ${withTac.length} recorded game${withTac.length === 1 ? '' : 's'} where the draft was finished. Small samples, so read it as a hint.</p>
-    <div class="table-wrap"><table class="data"><thead><tr><th>Setting</th>${'<th>Choice</th><th class="num">Record</th>'.repeat(1)}</tr></thead><tbody>${TACTICS.map((t) => {
-      const opts = Object.entries(t.opts).map(([k, v]) => { const g = withTac.filter((r) => r.tactics[t.key] === k); return g.length ? `${esc(v)} <span class="muted small">${g.filter((r) => r.won).length}–${g.filter((r) => !r.won).length}</span>` : null; }).filter(Boolean);
-      return opts.length ? `<tr><td>${esc(t.name)}</td><td colspan="2">${opts.join(' · ')}</td></tr>` : '';
+    <p class="muted small">From the ${withTac.length} recorded game${withTac.length === 1 ? '' : 's'} with tactics saved. "Expected" adds up the win chances at draft time, so an option is not blamed for games you were likely to lose anyway. "vs expected" is wins per 100 games above or below that, held back for small samples. Once a suggested option is ${LEARN_MIN}+ games in and ${(LEARN_GAP * 100).toFixed(0)} points behind another option you have used ${LEARN_MIN}+ times, the Draft page suggests the other one.</p>
+    <div class="table-wrap"><table class="data"><thead><tr><th>Setting</th><th>Choice</th><th class="num">Record</th><th class="num">Expected wins</th><th class="num">vs expected</th></tr></thead><tbody>${TACTICS.map((t) => {
+      const L = learned[t.key]; if (!L) return '';
+      const opts = Object.entries(t.opts).filter(([k]) => L[k]);
+      return opts.map(([k, v], i) => { const x = L[k]; return `<tr>${i === 0 ? `<td rowspan="${opts.length}">${esc(t.name)}</td>` : ''}<td>${esc(v)}</td><td class="num">${x.w}–${x.g - x.w}</td><td class="num">${x.exp.toFixed(1)}</td><td class="num">${signed(x.adj)}</td></tr>`; }).join('');
     }).join('')}</tbody></table></div></div>` : '';
+
+  // The tactics set for one recorded game, as the game's tactics screen names them.
+  const tacticsOf = (r) => {
+    if (!r.tactics) return '<span class="muted small">Not saved</span>';
+    const lines = TACTICS.filter((t) => r.tactics[t.key]).map((t) => {
+      const push = Object.keys(r.tactics).filter((k) => k.startsWith(`${t.key}_pusher`)).map((k) => r.tactics[k]);
+      return `<div class="small"><span class="muted">${esc(t.name)}:</span> ${esc(t.opts[r.tactics[t.key]] || r.tactics[t.key])}${push.length ? ` <span class="muted">(${esc(push.join(', '))})</span>` : ''}</div>`;
+    });
+    const key = ['game_finish', 'object_buildup', 'tower_press'].map((k) => TACTICS.find((t) => t.key === k)).filter((t) => r.tactics[t.key]).map((t) => t.opts[r.tactics[t.key]]).join(', ');
+    return `<details><summary class="small">${esc(key || 'Show')}</summary>${lines.join('')}</details>`;
+  };
 
   const rows = table('results', list, [
     { key: 'gameDate', label: 'In-game date', value: (r) => r.gameDate },
@@ -41,6 +55,7 @@ export function resultsView(m) {
     { key: 'side', label: 'Side' },
     { key: 'us', label: 'Your picks', html: (r) => chips(m, r.picks.us), value: () => 0 },
     { key: 'them', label: 'Their picks', html: (r) => chips(m, r.picks.them), value: () => 0 },
+    { key: 'tactics', label: 'Tactics', html: tacticsOf, value: () => 0 },
     { key: 'predicted', label: 'Predicted', cls: 'num', value: (r) => r.predicted, html: (r) => pct(r.predicted) },
     { key: 'won', label: 'Result', value: (r) => (r.won == null ? -1 : r.won ? 1 : 0), html: (r) => (r.won == null ? '<span class="muted">Waiting for a newer save</span>' : (r.won ? '<strong>Won</strong>' : 'Lost') + (r.inSave ? ` <span class="muted small" title="Found in your save from ${esc(r.inSave.saveDate)}">${r.inSave.kills[0]}–${r.inSave.kills[1]}${r.correctedFromSave ? ', corrected from save' : ''}</span>` : '')) },
     { key: 'x', label: '', value: () => 0, html: (r) => `<button class="ghost small" data-action="result-delete" data-id="${esc(r.id)}">Remove</button>` },

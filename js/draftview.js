@@ -160,12 +160,10 @@ export function draftView(m, r, app) {
   const recorded = D.recorded ? results.all().find((x) => x.id === D.recorded) : null;
   const assigned = { us: engine.assign('us', st.us.picks), them: engine.assign('them', st.them.picks) };
 
-  const S = planStats(m);
   const sideInfo = (who) => {
     const byRole = [null, null, null, null, null];
     st[who].picks.forEach((c, i) => { const r = assigned[who].roles[i]; if (r != null) byRole[r] = c; });
-    const ls = st[who].picks.map((c) => S.champ[c]?.late ?? 0);
-    return { picks: st[who].picks, byRole, late: ls.length ? ls.reduce((a, b) => a + b, 0) / ls.length : 0 };
+    return { picks: st[who].picks, byRole };
   };
   const sides = m.kits ? { us: sideInfo('us'), them: sideInfo('them') } : null;
 
@@ -289,7 +287,7 @@ export function draftView(m, r, app) {
   // then item builds (one row per player, four item slots).
   function gamePlan() {
     if (st.us.picks.length < 5 || st.them.picks.length < 5) return '';
-    const us = { byRole: byRoleOf('us') }, them = { byRole: byRoleOf('them') };
+    const us = { byRole: byRoleOf('us'), lineup: engine.lineup.us }, them = { byRole: byRoleOf('them'), lineup: engine.lineup.them };
     const plan = recommendTactics(m, us, them, results.all().filter((h) => h.us === D.us));
     const ptab = D.planTab || 'tactics';
     const T = Object.fromEntries(TACTICS.map((t) => [t.key, t]));
@@ -297,12 +295,12 @@ export function draftView(m, r, app) {
     const rank = plan.traits.splitRank;
     const pusherRows = (key, choice) => {
       const chosen = pushersFor(key, choice, rank); if (!chosen.length) return '';
-      const tip = 'Best split pushers, from the kits and lane matchups:\n' + rank.map((x, i) => `${i + 1}. ${ROLES[x.r]}, ${x.why}`).join('\n');
+      const tip = 'Best split pushers, from the kits and how each player compares with their lane opponent:\n' + rank.map((x, i) => `${i + 1}. ${ROLES[x.r]}, ${x.why}`).join('\n');
       return chosen.map((r, i) => `<label class="tsub" title="${esc(tip)}"><span>Split Pusher</span>${r != null ? roleIcon(r) : ''}${select(`pusher-${key}-${i}`, rank.map((x, j) => [x.r, `${m.athletes[engine.lineup.us[x.r]]?.name || ROLES[x.r]} · ${m.champName(x.c)}${x.r === rank[i]?.r ? ' ★' : ''}`]), r ?? '', 'data-draft="pusher"')}</label>`).join('');
     };
     const group = (key) => {
       const t = T[key]; const rec = plan.tactics[key]; const cur = D.tactics[key] || rec.choice;
-      const why = rec.reason + (rec.record ? ` You are ${rec.record.w}–${rec.record.g - rec.record.w} when you used it.` : '');
+      const why = rec.reason + (rec.record ? ` You are ${rec.record.w}–${rec.record.g - rec.record.w} when you used it (the draft-time win chances added up to ${rec.record.exp.toFixed(1)} wins).` : '');
       return `<div class="tgroup"><h3 title="${esc(why)}">${esc(t.name)} <span class="kit-q">ⓘ</span></h3><div class="topts">${Object.entries(t.opts).map(([k, v]) =>
         `<button class="topt ${k === cur ? 'on' : ''}" data-action="tactic-set" data-k="${key}" data-v="${k}" title="${k === rec.choice ? 'Suggested. ' + esc(why) : 'Not the suggestion'}">${esc(v)}${k === rec.choice ? ' <span class="star">★</span>' : ''}</button>`).join('')}</div>${pusherRows(key, cur)}</div>`;
     };
@@ -312,7 +310,7 @@ export function draftView(m, r, app) {
       <div>${group('morgard_use')}${group('tower_press')}${group('defense')}</div>
       <div>${group('game_finish')}<div class="tgroup"><h3>Matchup</h3>${matchup()}</div></div>
     </div>
-    <p class="muted small">★ is the suggestion; hover a heading for why. Click to change it. What you set is saved with the result, so your record with each choice builds up.</p>`;
+    <p class="muted small">★ is the suggestion; hover a heading for why. Click to change it. Lane edges come from the players' mechanics, which predict lane gold and wins in pro games. What you set is saved with the result, and once a suggested option keeps losing more than your win chances said it should, the suggestion moves to an option that has done better for you.</p>`;
 
     const mathOn = !!(m.kits && m.items);
     const enemyTc = sides && compModel(m) ? teamComp(compModel(m), st.them.picks) : null;
@@ -460,7 +458,7 @@ export function draftView(m, r, app) {
 function currentTactics(m, st) {
   const byRole = (who) => { const out = [null, null, null, null, null]; const a = engine.assign(who, st[who].picks); st[who].picks.forEach((c, i) => { const r = a.roles[i]; if (r != null) out[r] = c; }); return out; };
   if (st.us.picks.length < 5 || st.them.picks.length < 5) return null;
-  const plan = recommendTactics(m, { byRole: byRole('us') }, { byRole: byRole('them') });
+  const plan = recommendTactics(m, { byRole: byRole('us'), lineup: engine.lineup.us }, { byRole: byRole('them'), lineup: engine.lineup.them }, results.all().filter((h) => h.us === D.us));
   const out = Object.fromEntries(TACTICS.map((t) => [t.key, D.tactics?.[t.key] || plan.tactics[t.key].choice]));
   for (const key of Object.keys(SPLIT_N)) pushersFor(key, out[key], plan.traits.splitRank).forEach((r, i) => { if (r != null) out[`${key}_pusher${i}`] = ROLES[r]; });
   return out;

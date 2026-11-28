@@ -10,7 +10,7 @@ const name = (m, c) => esc(m.champName(c));
 
 export function compCard(m, sides) {
   const cm = compModel(m); if (!cm) return '';
-  const { us, them } = sides; // { picks, byRole, late }
+  const { us, them } = sides; // { picks, byRole }
   if (!us.picks.length && !them.picks.length) return '';
   const tu = teamComp(cm, us.picks), tt = teamComp(cm, them.picks);
   const bars = (tc) => tc ? COMP_KEYS.map((k) => { const z = tc.scores[k]; const w = Math.max(0, Math.min(100, 50 + z * 22)); return `<div class="statrow wide"><span>${COMPS[k].name}</span><span class="bar"><span style="width:${w}%"></span></span><span class="num muted small">${Math.abs(z) < 0.05 ? '0.0' : (z > 0 ? '+' : '') + z.toFixed(1)}</span></div>`; }).join('') : '<p class="muted small">No picks yet.</p>';
@@ -24,9 +24,9 @@ export function compCard(m, sides) {
     const warn = r === 4 ? ' That role gets the least gold, so this damage will come online slowly.' : '';
     return `<p class="small">Main damage: <strong>${name(m, c)}</strong> (${esc(GOLD_NOTE[r])}).${warn}</p>`;
   };
-  const side = (label, tc, other, late, sd) => {
+  const side = (label, tc, other, sd) => {
     const miss = tc ? missingPieces(tc, other) : [];
-    return `<div><h3>${label}</h3>${tc ? `<p class="small"><strong>${esc(winCondition(tc, late))}</strong></p>` : ''}${carryLine(sd)}${bars(tc)}
+    return `<div><h3>${label}</h3>${tc ? `<p class="small"><strong>${esc(winCondition(tc))}</strong></p>` : ''}${carryLine(sd)}${bars(tc)}
       ${miss.length ? `<ul class="threats">${miss.map((x) => `<li>${esc(x.text)}</li>`).join('')}</ul>` : ''}</div>`;
   };
   const rec = tu && tt && tu.main !== tt.main ? cm.mm[tu.main + '>' + tt.main] : null;
@@ -40,7 +40,7 @@ export function compCard(m, sides) {
   return `<div class="card comps">
     <h2>Compositions</h2>
     <p class="muted small">From each kit: dive is gap closers and burst, poke is range and zones, pick is catches, protect is one carry with heals, shields and peel, teamfight is area crowd control with area damage, split is a side laner who wins alone. 0 is an average pro draft.</p>
-    <div class="grid two">${side('You', tu, tt, us.late, us)}${side('Them', tt, tu, them.late, them)}</div>
+    <div class="grid two">${side('You', tu, tt, us)}${side('Them', tt, tu, them)}</div>
     ${recTxt}
     ${lanes || team ? `<h3>Range</h3><ul class="range">${lanes}${team}</ul><p class="muted small">In this save, longer range on its own does not win more: melee and dive champions are strong. Being out-ranged matters most when you cannot get onto the enemy.</p>` : ''}
   </div>`;
