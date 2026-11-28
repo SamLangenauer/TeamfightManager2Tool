@@ -4,7 +4,7 @@
 import { wr } from './model.js';
 import { PERMS, compScore } from './draft.js';
 import { local } from './store.js';
-import { PatchMeta, PATCH_DECAY, PRIOR_K, TAG_SHIFT, LEAGUE_W, REGION_W, noteDirection } from './patchmeta.js';
+import { PatchMeta, PATCH_DECAY, PRIOR_K, TAG_SHIFT, LEAGUE_W, REGION_W, PRES_W, PRES_HALF, noteDirection, statShift } from './patchmeta.js';
 
 export const FEATURES = [
   { key: 'fit', label: 'Player and role fit' },
@@ -266,6 +266,14 @@ export function syncWithSave(m) {
 function prefixStrength(m) {
   const pi = new Map(m.patches.map((p, i) => [p, i]));
   const notes = m.patches.map((p) => (m.patchNotes || []).find((n) => n.version === p)?.reasons || {});
+  const stats = m.patches.map((p) => { const n = (m.patchNotes || []).find((x) => x.version === p); const o = {}; for (const c in n?.champions || {}) o[c] = statShift(n.champions[c]); return o; });
+  // presence: per patch, a running count with the newest games counting most, and the full count
+  const fd = 0.5 ** (1 / PRES_HALF);
+  const P = m.patches.map(() => ({ n: 0, rn: 0, all: {}, rec: {} }));
+  const pres = (i, c) => {
+    if (i === 0 || P[i].n < 10 || !P[i - 1].n) return 0;
+    return PRES_W * ((P[i].rec[c] || 0) / P[i].rn - (P[i - 1].all[c] || 0) / P[i - 1].n);
+  };
   const T = m.patches.map(() => ({ all: {}, lg: {}, rg: {} }));
   const region = (l) => (l == null ? null : m.league(l)?.region ?? null);
   const cnt = (j, c, L, R) => {
@@ -277,8 +285,9 @@ function prefixStrength(m) {
     let w = 0, g = 0;
     for (let j = 0; j < i; j++) { const f = PATCH_DECAY ** (i - j - 1); const [a, b] = cnt(j, c, L, R); w += f * a; g += f * b; }
     let prior = (w + 40) / (g + 80), k = PRIOR_K;
-    const d = noteDirection(notes[i][c]);
-    if (d != null) { prior = Math.min(0.75, Math.max(0.25, prior + TAG_SHIFT * d)); k *= 0.5; }
+    const d = noteDirection(notes[i][c]), st = stats[i][c];
+    if (st != null) { prior += st; k *= 0.5; } else if (d != null) { prior += TAG_SHIFT * d; k *= 0.5; }
+    prior = Math.min(0.75, Math.max(0.25, prior + pres(i, c)));
     const [a, b] = cnt(i, c, L, R);
     return (a + k * prior) / (b + k);
   };
@@ -287,6 +296,8 @@ function prefixStrength(m) {
   for (const g of m.games) {
     const i = pi.get(g.patch), L = g.league, R = region(L);
     out.set(g, [0, 1].map((s) => g.picks[s].map((c) => strength(c, i, L, R))));
+    const pp = P[i]; pp.n++; pp.rn = pp.rn * fd + 1; for (const c in pp.rec) pp.rec[c] *= fd;
+    for (const c of new Set([...g.picks[0], ...g.picks[1], ...g.bans[0], ...g.bans[1]])) { pp.all[c] = (pp.all[c] || 0) + 1; pp.rec[c] = (pp.rec[c] || 0) + 1; }
     for (const s of [0, 1]) for (const c of g.picks[s]) {
       const win = g.winner === s; add(T[i].all, c, win);
       if (L != null) { add((T[i].lg[L] ||= {}), c, win); add((T[i].rg[R] ||= {}), c, win); }
