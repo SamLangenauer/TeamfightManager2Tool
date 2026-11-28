@@ -130,11 +130,11 @@ export function missingPieces(us, them) {
   return out;
 }
 
-// One sentence on how a draft wins, from its main style and its timing.
-export function winCondition(tc, late = 0) {
+// One sentence on how a draft wins, from its main style. (Champions' long-game records used to add
+// a line on timing, but they did not predict long-game wins in pro games.)
+export function winCondition(tc) {
   if (!tc) return '';
-  const when = late > 0.02 ? ' Your champions do better in long games, so there is no rush.' : late < -0.02 ? ' Your champions do better in short games, so force it before they scale.' : '';
-  return `${COMPS[tc.main].name}: ${COMPS[tc.main].blurb}. Backup plan: ${COMPS[tc.second].name.toLowerCase()}.${when}`;
+  return `${COMPS[tc.main].name}: ${COMPS[tc.main].blurb}. Backup plan: ${COMPS[tc.second].name.toLowerCase()}.`;
 }
 
 // Range matchups. Being out-ranged is a problem when you cannot close the gap: the longer-range

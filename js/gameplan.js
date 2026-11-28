@@ -1,10 +1,14 @@
 // After the draft: item builds per player and team tactics.
 // Builds come from what pro players set for each champion in this save and how
-// those games went. Tactics are rules applied to the draft: the save does not
-// record which tactics teams used in each game, so there is nothing to learn
-// them from except the results you record yourself. When the game files are
-// loaded, the rules read each champion's kit profile (crowd control, toughness,
-// area damage, range, dive and side-lane strength) instead of its tags.
+// those games went. The save does not record which tactics teams used in each
+// game, so tactics are rules applied to the draft. The rules' inputs are checked
+// against pro results: lane edges and the overall edge come from the
+// players' mechanics, which predict lane gold and wins in pro games, and not from
+// champion matchup records or champions' long-game records, which did not predict
+// either on newer games. Your own recorded games then adjust each choice: an option
+// that keeps doing worse than the win chance at draft time loses its suggestion.
+// When the game files are loaded, the rules read each champion's kit profile
+// (crowd control, toughness, area damage, range, dive and side-lane strength).
 import { wr, ROLES } from './model.js';
 import { profilesFor } from './profile.js';
 import { compModel, teamComp, rangeMatchups, COMPS } from './comps.js';
@@ -41,6 +45,27 @@ export function damageBucket(champs, picks) {
   return m < 1.5 ? 0 : m < 2.5 ? 1 : 2;
 }
 
+// Player mechanics: the average of the stats that predict pro results (the six
+// mechanics, Mental and Judgement). Teamwork, Roaming, Aggression and Ego do not.
+export const mechOf = (a) => (a?.stat?.length >= 8 ? a.stat.slice(0, 8).reduce((x, y) => x + y, 0) / 8 : null);
+
+// Win chance per point of mechanics gap, for each lane and for the team, fitted on
+// pro games (a straight line through 50%). Also fitted separately on long and short
+// games: the slope is about the same in both, so the edge is not about game length.
+function laneModel(m, golds, meds) {
+  const xs = [[], [], [], [], []], ys = [], team = [], long = [];
+  m.games.forEach((g, gi) => {
+    const l = g.players.map((side) => { const r = [null, null, null, null, null]; side.forEach((p) => { if (p && p.slot < 5) r[p.slot] = mechOf(m.athletes[p.aid]); }); return r; });
+    if (l.some((side) => side.some((v) => v == null))) return;
+    const d = l[0].map((v, r) => v - l[1][r]);
+    d.forEach((v, r) => xs[r].push(v)); team.push(d.reduce((a, b) => a + b, 0) / 5);
+    ys.push(g.winner === 0 ? 0.5 : -0.5); long.push(golds[gi] > meds.get(g.patch));
+  });
+  const slope = (x, y) => { let sxy = 0, sxx = 0; x.forEach((v, i) => { sxy += v * y[i]; sxx += v * v; }); return sxx ? sxy / sxx : 0; };
+  const pick = (f) => { const i = ys.map((_, k) => k).filter(f); return slope(i.map((k) => team[k]), i.map((k) => ys[k])); };
+  return { n: ys.length, lane: xs.map((x) => slope(x, ys)), team: slope(team, ys), teamLong: pick((k) => long[k]), teamShort: pick((k) => !long[k]) };
+}
+
 let cache = null;
 export function planStats(m) {
   if (cache && cache.m === m) return cache;
@@ -75,8 +100,9 @@ export function planStats(m) {
     }
   });
   for (const x of Object.values(champ)) x.late = wr(x.long[1], x.long[0], 20) - wr(x.short[1], x.short[0], 20);
+  const lanes = laneModel(m, golds, meds);
   const hasItems = m.games.some((g) => g.players.some((side) => side.some((p) => p?.items?.length)));
-  cache = { m, champ, laneVs, hasItems };
+  cache = { m, champ, laneVs, lanes, hasItems };
   return cache;
 }
 
@@ -107,18 +133,25 @@ const isDuelist = (ch) => ch && (ch.cat === 'Melee' || ch.cat === 'Assassin') &&
 const hasCC = (ch) => ch && ch.tags.includes('CC');
 const isPoke = (ch) => ch && ch.range >= 50000 && (ch.cat === 'Range' || ch.cat === 'Magician');
 
-// side = { byRole: [champ id or null x5] }
+// side = { byRole: [champ id or null x5], lineup: [athlete id or null x5] }
+// history: your recorded games ({ tactics, predicted, won }), used to adjust the suggestions.
 export function recommendTactics(m, us, them, history = []) {
   const S = planStats(m), C = m.champs;
   const ch = (c) => C[c];
   const list = (s) => s.byRole.filter(Boolean);
-  const late = (s) => { const v = list(s).map((c) => S.champ[c]?.late ?? 0); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; };
-  const lane = (r) => {
-    const a = us.byRole[r], b = them.byRole[r]; if (!a || !b) return 0;
-    const v = S.laneVs.get(`${a}|${b}`); return v ? wr(v[1], v[0], 8) - 0.5 : 0;
-  };
+  // Lane edges: the players' mechanics gap in each role, as win chance (pro games: a lane's gap
+  // predicts its gold over the champion's usual and the result; champion matchup records did not).
+  const gapAt = (r) => { const a = mechOf(m.athletes[us.lineup?.[r]]), b = mechOf(m.athletes[them.lineup?.[r]]); return a != null && b != null ? a - b : null; };
+  const gaps = [0, 1, 2, 3, 4].map(gapAt);
+  const clamp = (x) => Math.max(-0.45, Math.min(0.45, x));
+  const lane = (r) => (gaps[r] == null ? 0 : clamp(S.lanes.lane[r] * gaps[r]));
   const top = lane(0), jg = lane(1), mid = lane(2), bot = (lane(3) + lane(4)) / 2;
-  const lateUs = late(us), lateThem = late(them), scale = lateUs - lateThem;
+  // Overall edge: the average mechanics gap as win chance. Weaker players get split up and picked
+  // off, so the rules keep a weaker team together. (Champions' long-game records did not predict
+  // long-game wins, so they are not used.)
+  const known = gaps.filter((v) => v != null);
+  const teamGap = known.length === 5 ? known.reduce((a, b) => a + b, 0) / 5 : null;
+  const scale = teamGap == null ? 0 : clamp(S.lanes.team * teamGap);
   const P = profilesFor(m);
   const pr = (c) => P?.[c];
   const has = (c, r) => !!pr(c)?.role.includes(r);
@@ -137,7 +170,9 @@ export function recommendTactics(m, us, them, history = []) {
   const dive = list(us).filter(diveK).length;
   const theirDivers = kit ? list(them).filter((c) => has(c, 'diver')).length : 0;
   const ourCarries = kit ? list(us).filter((c) => pr(c).role[0] === 'backline' || pr(c).role[0] === 'poke').length : 0;
-  const duelists = [0, 2, 3].map((r) => us.byRole[r]).filter((c) => c && duel(c));
+  // side-laners: a champion built to duel, played by someone who is not the weaker player in that lane
+  // (alone in a side lane, a weaker player is the one who gets caught)
+  const duelists = [0, 2, 3].filter((r) => us.byRole[r] && duel(us.byRole[r]) && lane(r) > -0.02).map((r) => us.byRole[r]);
   const junglerCh = ch(us.byRole[1]);
   const topCh = ch(us.byRole[0]);
   const jgK = pr(us.byRole[1]);
@@ -148,16 +183,16 @@ export function recommendTactics(m, us, them, history = []) {
   const out = {};
   const pick = (key, choice, reason) => { out[key] = { choice, reason }; };
 
-  if (top + mid > bot + mid + 0.04 && top > 0) pick('focused', 'top', `Your top lane matchup looks better (${f(top)} vs ${f(bot)} for bottom).`);
-  else if (bot > top + 0.04 && bot > 0) pick('focused', 'bottom', `Your bottom lane matchup looks better (${f(bot)} vs ${f(top)} for top).`);
-  else pick('focused', 'all', 'No lane stands out, so press everywhere.');
+  if (top + mid > bot + mid + 0.04 && top > 0) pick('focused', 'top', `Your top laner out-plays theirs by more (${f(top)} win chance vs ${f(bot)} for bottom).`);
+  else if (bot > top + 0.04 && bot > 0) pick('focused', 'bottom', `Your bottom lane out-plays theirs by more (${f(bot)} win chance vs ${f(top)} for top).`);
+  else pick('focused', 'all', !known.length ? 'Set both lineups to compare the players lane by lane.' : Math.max(top, bot) > 0 ? 'No lane has a clearly better player, so press everywhere.' : 'None of your lanes has the better player, so do not pour resources into one.');
 
   if (ganker && Math.max(top, mid, bot) > 0) pick('early_jungle', 'ganking', `${junglerCh.name} has the ${kit ? (jgK.pct.burst > 0.6 ? 'gap closer and burst' : 'gap closer and crowd control') : 'damage or crowd control'} to gank, and you have a lane worth helping.`);
-  else if (jg > 0.04 && scale <= 0) pick('early_jungle', 'counter_jungle', `${junglerCh?.name || 'Your jungler'} tends to beat their jungler (${f(jg)}).`);
-  else pick('early_jungle', 'growth_and_cover', scale > 0 ? 'Your draft is better in long games, so farm and keep lanes safe.' : 'No clear early edge in the jungle, so farm and cover lanes.');
+  else if (jg > 0.04 && scale <= 0) pick('early_jungle', 'counter_jungle', `Your jungler is the better player (${f(jg)} win chance), so take their camps.`);
+  else pick('early_jungle', 'growth_and_cover', scale > 0 ? 'Your players are stronger, so farm and keep lanes safe: the gap shows on its own.' : 'No clear early edge in the jungle, so farm and cover lanes.');
 
-  if (bot > 0.03 && scale <= 0.01) pick('early_serpen', 'must', `Your bottom side is stronger early (${f(bot)}), so take the first Serpen.`);
-  else if (bot < -0.03 && scale > 0) pick('early_serpen', 'giveup', 'Their bottom side is stronger and your draft scales, so do not fight for it early.');
+  if (bot > 0.03 && scale <= 0.01) pick('early_serpen', 'must', `Your bottom side has the better players (${f(bot)}), so take the first Serpen.`);
+  else if (bot < -0.03 && scale > 0) pick('early_serpen', 'giveup', 'Their bottom side has the better players but yours are stronger overall, so do not fight for it early.');
   else pick('early_serpen', 'flexible', 'Neither side has a clear edge near Serpen.');
 
   if (out.early_serpen.choice === 'must' && (tanky(us.byRole[0]) || top < 0)) pick('early_serpen_top', 'must', `${topCh?.name || 'Your top laner'} gives up little by leaving lane.`);
@@ -171,12 +206,13 @@ export function recommendTactics(m, us, them, history = []) {
   if (fightThem >= fightUs + 1) pick('object_finish', 'battle_priority', `They have more engage (${fightThem.toFixed(1)} vs ${fightUs.toFixed(1)} on ${fightWhat}), so be ready to fight when they contest.`);
   else pick('object_finish', 'kill_priority', 'Your fight is at least even, so finish the objective and pick off whoever contests.');
 
-  if (scale > 0.01) pick('minion_wave', 'wave_priority', 'Your draft gets stronger in longer games, so keep farming waves.');
-  else pick('minion_wave', 'join_priority', 'Your draft is stronger early, so group up and use it.');
+  if (scale > 0.01) pick('minion_wave', 'wave_priority', `Your players are stronger (${f(scale)}), so they can farm waves alone without being punished.`);
+  else if (scale < -0.01) pick('minion_wave', 'join_priority', `Their players are stronger (${f(-scale)}), so stay with the team instead of farming side waves alone.`);
+  else pick('minion_wave', 'join_priority', 'Neither side has clearly better players, so group up and play for fights.');
 
-  if (scale < -0.01) pick('game_finish', 'aggressive', `They are stronger in long games (${f(-scale)}), so end it fast.`);
-  else if (scale > 0.01) pick('game_finish', 'stable', `You are stronger in long games (${f(scale)}), so there is no need to force it.`);
-  else pick('game_finish', 'flexible', 'Neither draft clearly wins longer games.');
+  if (scale < -0.01) pick('game_finish', 'flexible', `Their players are stronger (${f(-scale)}), so forcing fights to end it plays into their hands. Take the ends they give you.`);
+  else if (scale > 0.01) pick('game_finish', 'stable', `Your players are stronger (${f(scale)}), so there is no need to force it: the gap keeps showing in every fight.`);
+  else pick('game_finish', 'flexible', 'Neither side has clearly better players.');
 
   if (duelists.length >= 2) pick('morgard_use', 'split131', `${duelists.slice(0, 2).map(name).join(' and ')} can hold side lanes alone.`);
   else if (duelists.length === 1) pick('morgard_use', 'split14', `${name(duelists[0])} can hold a side lane alone.`);
@@ -187,7 +223,7 @@ export function recommendTactics(m, us, them, history = []) {
 
   if (theirDivers >= 2 && ourCarries >= 2) pick('defense', 'gather', `They have ${theirDivers} divers and you have ${ourCarries} backline carries, so defend together and keep the carries covered.`);
   else if (fightUs >= fightThem && scale <= 0.01) pick('defense', 'battle', 'Your teamfight is at least as strong, so force fights when they split up.');
-  else pick('defense', 'gather', scale > 0.01 ? 'You outscale them, so defend safely and wait.' : 'Their teamfight is stronger, so defend together.');
+  else pick('defense', 'gather', scale > 0.01 ? 'Your players are stronger, so defend safely and let the game go long.' : 'Their teamfight is stronger, so defend together.');
 
   // composition: what the draft is built to do sets the big plays
   const cm = kit ? compModel(m) : null;
@@ -202,6 +238,17 @@ export function recommendTactics(m, us, them, history = []) {
     if (tu.main === 'split' && duelists.length) { pick('object_buildup', 'split', why(`${name(duelists[0])} pulls them to a side lane.`)); pick('morgard_use', 'split14', why(`${name(duelists[0])} holds a side lane while four group.`)); }
   }
   const rm = cm ? rangeMatchups(cm, us.byRole, them.byRole) : null;
+  // With weaker players, splitting up hands them the 1v1s and pick-offs where the skill gap shows most,
+  // so stay together whatever the draft is built for.
+  if (scale < -0.03) {
+    const why = `Their players are stronger (${f(-scale)}), and alone each of yours is easy to catch, so stay together.`;
+    if (out.object_buildup.choice === 'split') pick('object_buildup', 'gather', why);
+    if (out.morgard_use.choice !== 'gather') pick('morgard_use', 'gather', why);
+    if (out.defense.choice === 'battle') pick('defense', 'gather', why);
+    if (out.early_jungle.choice === 'counter_jungle') pick('early_jungle', 'growth_and_cover', why);
+    if (out.early_serpen.choice !== 'giveup' && bot < 0) pick('early_serpen', 'giveup', `Their players are stronger (${f(-scale)}) and your bottom side is not ahead, so do not walk into an early fight at Serpen.`);
+    if (out.early_serpen.choice === 'giveup') pick('early_serpen_top', 'giveup', 'With Serpen conceded, keep the top laner farming.');
+  }
   if (rm && rm.team > 0.2) { pick('tower_press', 'dive', 'They out-reach you and you would lose a long siege, so commit when you go in.'); }
   if (rm && rm.team < -0.2 && out.tower_press.choice !== 'poking') pick('tower_press', 'poking', 'You out-reach them and they have little engage, so siege from range.');
 
@@ -217,17 +264,54 @@ export function recommendTactics(m, us, them, history = []) {
     const score = d + ln * 1.5 + ROLE_ADJ[r] + (t ? t.evasive * 0.1 + (t.dive > 0.5 ? 0.05 : 0) : 0);
     const bits = [];
     if (t ? t.duel >= 0.6 : duel(c)) bits.push('can win fights alone'); else if (t && t.duel < 0.35) bits.push('weak alone');
-    if (ln > 0.03) bits.push(`wins the ${LANE[r]} matchup (${f(ln)})`); else if (ln < -0.03) bits.push(`loses the ${LANE[r]} matchup (${f(ln)})`);
+    if (ln > 0.03) bits.push(`the better ${LANE[r]} player (${f(ln)})`); else if (ln < -0.03) bits.push(`the weaker ${LANE[r]} player (${f(ln)})`);
     if (t?.evasive) bits.push('can escape');
     if (r === 4) bits.push('support gets the least gold');
     return { r, c, score, why: `${name(c)}: ${bits.join(', ') || 'nothing stands out alone'}.` };
   }).filter(Boolean).sort((a, b) => b.score - a.score);
 
+  // Your results: each option's record against the win chance you had at draft time.
+  const learned = tacticRecord(history);
   for (const t of TACTICS) {
-    const rows = history.filter((h) => h.tactics && h.tactics[t.key] === out[t.key].choice && h.won != null);
-    out[t.key].record = rows.length ? { g: rows.length, w: rows.filter((h) => h.won).length } : null;
+    const o = out[t.key], L = learned[t.key] || {};
+    o.rule = o.choice;
+    const mine = L[o.choice];
+    // switch only when the suggestion has clearly done worse than expected and another option clearly better
+    let best = null;
+    for (const [k, v] of Object.entries(L)) if (k !== o.choice && v.g >= LEARN_MIN && (!best || v.adj > best.v.adj)) best = { k, v };
+    if (mine && mine.g >= LEARN_MIN && best && mine.adj < -LEARN_GAP / 2 && best.v.adj - mine.adj > LEARN_GAP) {
+      o.choice = best.k;
+      o.reason = `Your results: ${t.opts[o.rule]} went ${recTxt(mine)}, ${t.opts[best.k]} went ${recTxt(best.v)}, so it is switched. The rule said: ${o.reason}`;
+    }
+    const r = L[o.choice];
+    o.record = r ? { g: r.g, w: r.w, exp: r.exp, adj: r.adj } : null;
+    o.learned = L;
   }
-  return { tactics: out, traits: { splitRank, top, jg, mid, bot, lateUs, lateThem, fightUs, fightThem, poke, dive, theirDivers, ourCarries, kit, compUs: tu, compThem: tt, range: rm } };
+  return { tactics: out, traits: { splitRank, top, jg, mid, bot, gaps, teamGap, scale, fightUs, fightThem, poke, dive, theirDivers, ourCarries, kit, compUs: tu, compThem: tt, range: rm } };
+}
+
+// How many of your games an option needs, and how far apart (wins per game above or below the
+// draft-time win chance, after shrinking) two options must be, before your results change a suggestion.
+export const LEARN_MIN = 3;
+export const LEARN_GAP = 0.15;
+const LEARN_K = 6; // shrinks a record toward "as expected" by this many games
+const recTxt = (v) => `${v.w}–${v.g - v.w} (expected ${v.exp.toFixed(1)} wins)`;
+
+// Per tactic and option: games, wins, expected wins (sum of draft-time win chances) and the shrunk
+// difference per game. Games recorded before the model existed count as 50%.
+export function tacticRecord(history) {
+  const out = {};
+  for (const h of history) {
+    if (!h.tactics || h.won == null) continue;
+    const p = typeof h.predicted === 'number' ? h.predicted : 0.5;
+    for (const t of TACTICS) {
+      const k = h.tactics[t.key]; if (!k || !(k in t.opts)) continue;
+      const v = ((out[t.key] = out[t.key] || {})[k] = out[t.key]?.[k] || { g: 0, w: 0, exp: 0 });
+      v.g++; if (h.won) v.w++; v.exp += p;
+    }
+  }
+  for (const opts of Object.values(out)) for (const v of Object.values(opts)) v.adj = (v.w - v.exp) / (v.g + LEARN_K);
+  return out;
 }
 
 // slots here are item lines (0..5), as returned by recommendBuilds
