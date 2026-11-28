@@ -18,6 +18,7 @@ import { reasonText } from './patchmeta.js';
 import { planStats, LINES, recommendTactics, TACTICS, mechOf } from './gameplan.js';
 import { winFactors, impactOf, managerAdvice } from './manager.js';
 import { FEATURES } from './learn.js';
+import { PERMS } from './draft.js';
 import { mathBuilds, proLines } from './items.js';
 import { REF_LEVEL } from './profile.js';
 
@@ -59,6 +60,25 @@ function findPlayer(m, name, prefer = []) {
   return pick((a) => a.name.toLowerCase() === q) || pick((a) => a.name.toLowerCase().startsWith(q)) || pick((a) => a.name.toLowerCase().includes(q)) || null;
 }
 const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+// Every way to put our picks in roles (their side as the app has it), ranked by the model's
+// win chance. The draft page's shown roles are a guess from play rates and comfort, not the
+// model's best, so role questions must be judged against this list.
+function roleLayouts(x, { us, them, lineupUs, lineupThem, theirRoles } = {}) {
+  const { engine, st, D, L, assigned } = x;
+  us = us || st.us.picks; them = them || st.them.picks;
+  lineupUs = lineupUs || engine.lineup.us; lineupThem = lineupThem || engine.lineup.them;
+  if (!theirRoles) { theirRoles = { ...(D.roles?.them || {}) }; st.them.picks.forEach((c, i) => { const r = assigned?.them?.roles?.[i]; if (r != null && theirRoles[c] == null) theirRoles[c] = r; }); }
+  const out = [];
+  for (const perm of PERMS[Math.min(5, us.length)]) {
+    const ours = {}; us.forEach((c, i) => { ours[c] = perm[i]; });
+    const win = L.predict({ us, them, lineupUs, lineupThem, sideA: D.side === 'A', roles: { us: ours, them: theirRoles } });
+    out.push({ roles: ours, win });
+  }
+  return out.sort((a, b) => b.win - a.win);
+}
+const layoutText = (m, lineup, roles) => Object.entries(roles).sort((a, b) => a[1] - b[1]).map(([c, r]) => `${ROLES[r]} ${m.champName(c)} (${m.athletes[lineup[r]]?.name || 'nobody'})`).join(', ');
+const shownRoles = (x) => { const o = {}; x.st.us.picks.forEach((c, i) => { const r = x.assigned?.us?.roles?.[i]; if (r != null) o[c] = r; }); return o; };
+
 // The win model's inputs for a draft and how much each moves the win chance (log-odds parts).
 function modelParts(L, d) {
   const x = L.features({ picks: [d.us, d.them], lineup: [d.lineupUs, d.lineupThem], sideA: d.sideA, fixed: d.roles ? [d.roles.us, d.roles.them] : null });
@@ -118,7 +138,16 @@ export function draftContext(x) {
   });
   lines.push('DRAFT ORDER: ' + tl.join(' | '));
   lines.push(`NOW: ${step ? label : 'draft complete'}.`);
-  lines.push(`WIN CHANCE for ${usName} (app model, logistic, trained on ${L.pro.length} pro games${L.mine.length ? ` + ${L.mine.length} of Sam's recorded games` : ''}): ${pct(out)}.`);
+  if (st.us.picks.length >= 2 && L?.w) {
+    const lay = roleLayouts(x); const shown = shownRoles(x);
+    const sk = JSON.stringify(Object.entries(shown).sort());
+    const si = lay.findIndex((l) => JSON.stringify(Object.entries(l.roles).sort()) === sk);
+    lines.push(`OUR ROLE LAYOUT (who plays which of our picks; win chance with that layout fixed, their roles as shown):`);
+    lines.push(`  Model's best: ${layoutText(m, engine.lineup.us, lay[0].roles)} -> ${pct(lay[0].win, 1)}.`);
+    lay.slice(1, 3).forEach((l, i) => lines.push(`  ${i + 2}. ${layoutText(m, engine.lineup.us, l.roles)} -> ${pct(l.win, 1)}.`));
+    lines.push(`  Shown in the app${Object.keys(D.roles?.us || {}).length ? ' (some roles set by Sam)' : ' (guessed from play rates)'}: ${layoutText(m, engine.lineup.us, shown)} -> ${si >= 0 ? pct(lay[si].win, 1) + `, rank ${si + 1} of ${lay.length}` : '?'}.${si > 0 ? ` The model's best layout is ${((lay[0].win - lay[si].win) * 100).toFixed(1)} points better.` : si === 0 ? ' This is the best layout.' : ''}`);
+  }
+  lines.push(`WIN CHANCE for ${usName} (app model, logistic, trained on ${L.pro.length} pro games${L.mine.length ? ` + ${L.mine.length} of Sam's recorded games` : ''}): ${pct(out)}. This is the number the app shows: roles Sam has not set are placed by the model's fit score, so it can differ from the OUR ROLE LAYOUT numbers, which fix every role.`);
 
   const cm = sides ? compModel(m) : null;
   for (const who of ['us', 'them']) {
@@ -225,6 +254,8 @@ How to answer:
 - Be a moneyball analyst: lean on the numbers in the data (win rates and their sample sizes, the app's win chance, player proficiency and pro records). Say when a sample is small. Reputation and feelings do not count.
 - You have every champion's real stats on this patch (CHAMPION STATS: HP, armor, MR, damage, range, with ranks against all champions) and this patch's exact stat changes. For questions about a champion's kit, abilities, how tough or squishy it is, its patch history or item builds, call champion_kit. Results tell you what wins; stats tell you why. When they disagree (a nerfed champion still winning), say both and say which games the results come from.
 - You also have every lineup player's twelve attributes (Skill accuracy, Skill dodge, Positioning, Mental, Judgement and so on), which attributes actually win in this save, the lane-by-lane player matchups, the app's tactics, and the win model's parts. For any other player or team, or the transfer market, call player_info, team_info or market. To check a role swap, a different player in a role, or other picks, call win_chance with roles or lineup: never say you cannot run it.
+- Roles: OUR ROLE LAYOUT gives the model's best layout for our picks. The layout the app shows is often not the best. For any question about who plays what, first give the model's best layout and its win chance, then judge Sam's idea against that best layout (call best_roles or win_chance). Never call a layout the one to keep, or advise against an idea, without saying how it ranks against the best. If Sam's idea is the best layout, say so plainly.
+- The live draft data is sent again with every question and is the only truth about the current draft, game number and Fearless locks. Earlier answers in this chat may describe an older state, so re-check rather than repeat them.
 - Only use numbers that are in the data below or that a tool returns. If you need a number that is not there, call a tool. Never invent stats.
 - What this save's pro games showed: the win chance model and the suggestion scores are the best guide. Comp styles, kit combos and range explain a draft well but add almost nothing to win prediction beyond champion strength, synergy and matchups, so use them as reasons, not as the main argument. Item builds barely change win rates.
 - Use champion and player names exactly as written in the data.
@@ -361,12 +392,39 @@ export function tools(x) {
         const mp = modelParts(L, args);
         // who plays what in this what-if
         const playing = (who, picks) => { const used = new Set(); return picks.map((c) => { const r = R[who][c]; if (r != null) used.add(r); return { champion: m.champName(c), role: r != null ? ROLES[r] : 'best fit', player: r != null ? m.athletes[lu[who][r]]?.name : null }; }); };
+        const lay = roleLayouts(x, { us, them, lineupUs: lu.us, lineupThem: lu.them, theirRoles: R.them });
+        const mine = JSON.stringify(Object.entries(Object.fromEntries(us.filter((c) => R.us[c] != null).map((c) => [c, R.us[c]]))).sort());
+        const rank = lay.findIndex((l) => JSON.stringify(Object.entries(l.roles).sort()) === mine);
         return {
-          ourWinChance: r1(L.predict(args) * 100), appWinChanceNow: r1(L.predict({ us: st.us.picks, them: st.them.picks, lineupUs: engine.lineup.us, lineupThem: engine.lineup.them, sideA: D.side === 'A', roles: D.roles }) * 100),
+          ourWinChance: r1(L.predict(args) * 100),
+          bestLayoutForThesePicks: { layout: layoutText(m, lu.us, lay[0].roles), winChance: r1(lay[0].win * 100) },
+          thisLayoutRank: rank >= 0 ? `${rank + 1} of ${lay.length}` : 'roles not fully set, the model placed the rest', appWinChanceNow: r1(L.predict({ us: st.us.picks, them: st.them.picks, lineupUs: engine.lineup.us, lineupThem: engine.lineup.them, sideA: D.side === 'A', roles: D.roles }) * 100),
           nowWithRolesAsShown: r1(L.predict(base) * 100),
           note: 'appWinChanceNow lets the model place unset roles itself; nowWithRolesAsShown fixes the roles the app shows. Compare a role swap with nowWithRolesAsShown. changeVsCurrent is against that.',
           ours: playing('us', us), theirs: playing('them', them), notes,
           parts: mp.parts.map((p, k) => ({ ...p, changeVsCurrent: Math.round((p.logOdds - now.parts[k].logOdds) * 1000) / 1000 })),
+        };
+      },
+    },
+    {
+      name: 'best_roles',
+      description: 'Ranks every way to put our picks in roles by the model\'s win chance (their roles as shown). Use it before answering any question about who should play what, and compare any idea with the top layout. Optional: our_picks (defaults to current), our_lineup (role -> player name) to try a sub.',
+      inputSchema: { type: 'object', properties: { our_picks: { type: 'array', items: { type: 'string' } }, our_lineup: { type: 'object', additionalProperties: { type: 'string' } }, top: { type: 'number' } } },
+      execute({ our_picks, our_lineup, top }) {
+        const us = our_picks ? our_picks.slice(0, 5).map(cid) : st.us.picks.slice();
+        const lu = engine.lineup.us.slice();
+        for (const [rn, name] of Object.entries(our_lineup || {})) {
+          const r = ROLES.findIndex((q) => q.toLowerCase() === String(rn).toLowerCase()); if (r < 0) throw new Error(`Unknown role "${rn}"`);
+          const a = findPlayer(m, name, lu); if (!a) throw new Error(`No player called "${name}"`);
+          const was = lu.indexOf(a.id); if (was >= 0) lu[was] = lu[r]; lu[r] = a.id;
+        }
+        const lay = roleLayouts(x, { us, lineupUs: lu });
+        const shown = JSON.stringify(Object.entries(shownRoles(x)).sort());
+        return {
+          lineup: lu.map((id, r) => `${ROLES[r]} ${m.athletes[id]?.name || 'nobody'}`).join(', '),
+          layouts: lay.slice(0, Math.max(1, Math.min(10, top || 5))).map((l, i) => ({ rank: i + 1, layout: layoutText(m, lu, l.roles), winChance: r1(l.win * 100), behindBest: r1((lay[0].win - l.win) * 100) })),
+          shownInApp: (() => { const i = lay.findIndex((l) => JSON.stringify(Object.entries(l.roles).sort()) === shown); return i >= 0 ? { rank: i + 1, layout: layoutText(m, lu, lay[i].roles), winChance: r1(lay[i].win * 100) } : null; })(),
+          of: lay.length,
         };
       },
     },
@@ -471,7 +529,17 @@ const QUICK = {
 };
 
 // The draft page hands over its current state on every render, whichever tab is open.
-export function setAskContext(x) { app = x.app || app; chat.ctx = x; }
+// A new match gets a new conversation: another opponent, the next game of a series, or a
+// draft that was cleared to start over.
+export function setAskContext(x) {
+  app = x.app || app; chat.ctx = x;
+  const D = x.D; if (!D) return;
+  const key = `${D.us}|${D.opp}|${D.series?.games?.length || 0}`;
+  const n = (D.entries || []).filter(Boolean).length;
+  const prev = local.get('askmatch', null);
+  if (prev && !chat.busy && (prev.key !== key || (prev.n > 0 && n === 0)) && chat.turns.length) { chat.turns = []; chat.error = ''; chat.input = ''; keep(); }
+  if (!prev || prev.key !== key || prev.n !== n) local.set('askmatch', { key, n });
+}
 export const askContext = () => chat.ctx; // the last draft state handed over (also used by tests)
 
 export function askTab(x) {
