@@ -170,9 +170,14 @@ export function recommendTactics(m, us, them, history = []) {
   const dive = list(us).filter(diveK).length;
   const theirDivers = kit ? list(them).filter((c) => has(c, 'diver')).length : 0;
   const ourCarries = kit ? list(us).filter((c) => pr(c).role[0] === 'backline' || pr(c).role[0] === 'poke').length : 0;
-  // side-laners: a champion built to duel, played by someone who is not the weaker player in that lane
-  // (alone in a side lane, a weaker player is the one who gets caught)
-  const duelists = [0, 2, 3].filter((r) => us.byRole[r] && duel(us.byRole[r]) && lane(r) > -0.02).map((r) => us.byRole[r]);
+  // Side-laners: a champion built to duel that is also hard to kill (kit toughness in the top half,
+  // or a tank without the game file), played by someone who is not the weaker player in that lane.
+  // Alone in a side lane, a fragile champion or a weaker player is the one who gets caught.
+  // A squishy team does not split at all: the four left grouping cannot hold off five.
+  const tough = (c) => (kit ? pr(c).pct.tank >= SPLIT_TOUGH : isTank(ch(c)) || ch(c)?.cat === 'Melee');
+  const squishy = kit && list(us).length === 5 && list(us).reduce((a, c) => a + pr(c).pct.tank, 0) / 5 < SQUISHY_TEAM;
+  const canSplit = (r) => { const c = us.byRole[r]; return !!c && [0, 2, 3].includes(r) && duel(c) && tough(c) && lane(r) > -0.02; };
+  const duelists = squishy ? [] : [0, 2, 3].filter(canSplit).map((r) => us.byRole[r]);
   const junglerCh = ch(us.byRole[1]);
   const topCh = ch(us.byRole[0]);
   const jgK = pr(us.byRole[1]);
@@ -262,12 +267,14 @@ export function recommendTactics(m, us, them, history = []) {
     const d = t ? t.duel : (duel(c) ? 0.8 : 0.3);
     const ln = lane(r);
     const score = d + ln * 1.5 + ROLE_ADJ[r] + (t ? t.evasive * 0.1 + (t.dive > 0.5 ? 0.05 : 0) : 0);
+    const ok = !squishy && canSplit(r);
     const bits = [];
     if (t ? t.duel >= 0.6 : duel(c)) bits.push('can win fights alone'); else if (t && t.duel < 0.35) bits.push('weak alone');
     if (ln > 0.03) bits.push(`the better ${LANE[r]} player (${f(ln)})`); else if (ln < -0.03) bits.push(`the weaker ${LANE[r]} player (${f(ln)})`);
     if (t?.evasive) bits.push('can escape');
     if (r === 4) bits.push('support gets the least gold');
-    return { r, c, score, why: `${name(c)}: ${bits.join(', ') || 'nothing stands out alone'}.` };
+    if (!tough(c)) bits.push('too fragile to be left alone');
+    return { r, c, ok, score: score + (ok ? 10 : 0), why: `${name(c)}: ${bits.join(', ') || 'nothing stands out alone'}.` };
   }).filter(Boolean).sort((a, b) => b.score - a.score);
 
   // Your results: each option's record against the win chance you had at draft time.
@@ -277,9 +284,12 @@ export function recommendTactics(m, us, them, history = []) {
     o.rule = o.choice;
     const mine = L[o.choice];
     // switch only when the suggestion has clearly done worse than expected and another option clearly better
+    // Never switch to splitting when nobody in this draft can hold a side lane: your record with an
+    // option comes from other drafts, and splitting with fragile champions is how players get caught.
+    const allowed = (k) => !(SPLIT_OPTS[t.key]?.[k] > duelists.length);
     let best = null;
-    for (const [k, v] of Object.entries(L)) if (k !== o.choice && v.g >= LEARN_MIN && (!best || v.adj > best.v.adj)) best = { k, v };
-    if (mine && mine.g >= LEARN_MIN && best && mine.adj < -LEARN_GAP / 2 && best.v.adj - mine.adj > LEARN_GAP) {
+    for (const [k, v] of Object.entries(L)) if (k !== o.choice && allowed(k) && v.g >= LEARN_MIN && (!best || v.adj > best.v.adj)) best = { k, v };
+    if (mine && mine.g >= LEARN_MIN && best && mine.adj < 0 && clearlyBetter(best.v, mine)) {
       o.choice = best.k;
       o.reason = `Your results: ${t.opts[o.rule]} went ${recTxt(mine)}, ${t.opts[best.k]} went ${recTxt(best.v)}, so it is switched. The rule said: ${o.reason}`;
     }
@@ -292,8 +302,19 @@ export function recommendTactics(m, us, them, history = []) {
 
 // How many of your games an option needs, and how far apart (wins per game above or below the
 // draft-time win chance, after shrinking) two options must be, before your results change a suggestion.
-export const LEARN_MIN = 3;
+export const LEARN_MIN = 5;
 export const LEARN_GAP = 0.15;
+const LEARN_Z = 1.65; // and the gap must be this many standard errors (one-sided 95%), so a few games cannot flip it
+// How many side-laners each split option needs.
+const SPLIT_OPTS = { object_buildup: { split: 1 }, morgard_use: { split14: 1, split131: 2 } };
+const SPLIT_TOUGH = 0.45; // kit toughness percentile a side-laner needs
+const SQUISHY_TEAM = 0.4; // average toughness percentile below which the team does not split
+// Is option a's record clearly better than b's? Wins minus expected, per game, with a standard error of
+// about 0.5 per game on each side.
+function clearlyBetter(a, b) {
+  const d = (a.w - a.exp) / a.g - (b.w - b.exp) / b.g;
+  return a.adj - b.adj > LEARN_GAP && d / Math.sqrt(0.25 / a.g + 0.25 / b.g) > LEARN_Z;
+}
 const LEARN_K = 6; // shrinks a record toward "as expected" by this many games
 const recTxt = (v) => `${v.w}–${v.g - v.w} (expected ${v.exp.toFixed(1)} wins)`;
 
