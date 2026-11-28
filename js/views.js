@@ -7,6 +7,7 @@ import { ROLES, STAT_LABELS, HIDDEN_LABELS, fmtMoney, pct, wr } from './model.js
 import { esc, table, bar, statTone, num, link, select, setSort } from './ui.js';
 import { face } from './portraits.js';
 import { local } from './store.js';
+import { PatchMeta, TAG_SHIFT } from './patchmeta.js';
 
 // ---------- shared filter state ----------
 const F = local.get('filters', {});
@@ -322,22 +323,35 @@ export function scout(m) {
 
 // ---------- meta ----------
 export function metaRows(m, f) {
-  const games = m.filterGames({ patches: patchList(m, f.patch), league: f.league });
-  const s = m.champStats(games);
+  // One patch: strength and rates come from PatchMeta, so a new patch shows at once (its patch
+  // note numbers, then what teams pick and ban on it). All patches: plain counts over every game.
+  const one = f.patch !== 'all' && f.patch;
+  const pm = one ? new PatchMeta(m, { patch: f.patch === 'latest' ? null : f.patch, league: f.league === '' || f.league == null ? null : +f.league }) : null;
+  const games = pm ? pm.current : m.filterGames({ patches: patchList(m, f.patch), league: f.league });
+  const s = pm ? pm.champStats() : m.champStats(games);
   let rows = Object.values(s);
   if (f.role !== '') rows = rows.filter((x) => x.mainRole === +f.role || x.roles[+f.role] / Math.max(1, x.picks) >= 0.25);
+  if (pm) for (const x of rows) { x.picks = x.curGames; x.wins = x.curWins; x.winRate = x.curGames ? x.curWins / x.curGames : null; x.patchShift = (x.statShift ?? (x.patchDir != null ? TAG_SHIFT * x.patchDir : 0)) + (x.presShift || 0); }
   // tier: presence and smoothed win rate
   for (const x of rows) {
     x.power = (x.adjWin - 0.5) * 2 + x.presence * 0.6;
   }
   const sorted = rows.slice().sort((a, b) => b.power - a.power);
   sorted.forEach((x, i) => { const q = i / sorted.length; x.tier = q < 0.1 ? 'S' : q < 0.3 ? 'A' : q < 0.6 ? 'B' : q < 0.85 ? 'C' : 'D'; });
-  return { games, rows, k: s.shrinkK };
+  return { games, rows, k: s.shrinkK, pm };
+}
+
+function patchShiftTitle(x) {
+  const parts = [];
+  if (x.statShift != null) parts.push(`patch numbers ${x.statShift > 0 ? '+' : ''}${(x.statShift * 100).toFixed(1)}`);
+  else if (x.patchDir) parts.push(`patch note tag ${x.patchDir > 0 ? '+' : ''}${(TAG_SHIFT * x.patchDir * 100).toFixed(1)}`);
+  if (Math.abs(x.presShift || 0) >= 0.0005) parts.push(`teams' picks and bans ${x.presShift > 0 ? '+' : ''}${(x.presShift * 100).toFixed(1)} (presence ${pct(x.recentPresence)} now, ${pct(x.prevPresence)} last patch)`);
+  return 'Win rate points: ' + (parts.join(', ') || 'none');
 }
 
 export function meta(m) {
   const f = filt('meta', { patch: 'latest', league: '', role: '' });
-  const { games, rows, k } = metaRows(m, f);
+  const { games, rows, k, pm } = metaRows(m, f);
   setSort('meta', 'power');
   return `
   <h1>Meta</h1>
@@ -346,7 +360,8 @@ export function meta(m) {
     ${select('league', leagueOptions(m), f.league, 'data-filter="meta"')}
     ${select('role', [['', 'All roles'], ...ROLES.map((r, i) => [i, r])], f.role, 'data-filter="meta"')}
   </div>
-  <p class="muted small">${games.length} games. Win % is raw; "Adj. win %" pulls small samples toward 50% so a 5–1 pick doesn't top the list. How hard it pulls is measured from these games (like adding ${Math.round(k ?? 10)} even games to each champion). Tier ranks presence and adjusted win rate together.</p>
+  ${pm ? `<p class="muted small">${games.length} games on patch ${esc(pm.patch)}. Win % is this patch's raw record. "Strength" is the win rate the draft uses: older patches moved by this patch's numbers (damage, toughness and utility changes in the patch notes), then by how much more or less teams pick and ban the champion than on the last patch, then by its results here as they come in. Presence and ban rate count the latest games most, so they follow the teams as they adapt. Tier ranks presence and strength together.</p>`
+    : `<p class="muted small">${games.length} games. Win % is raw; "Adj. win %" pulls small samples toward 50% so a 5–1 pick doesn't top the list. How hard it pulls is measured from these games (like adding ${Math.round(k ?? 10)} even games to each champion). Tier ranks presence and adjusted win rate together.</p>`}
   ${table('meta', rows, [
     { key: 'tier', label: 'Tier', value: (x) => 'SABCD'.indexOf(x.tier) * -1, html: (x) => `<span class="tier t-${x.tier}">${x.tier}</span>` },
     { key: 'c', label: 'Champion', value: (x) => m.champName(x.c), html: (x) => champChip(m, x.c) },
@@ -359,7 +374,8 @@ export function meta(m) {
     { key: 'banRate', label: 'Ban %', cls: 'num', html: (x) => pct(x.banRate, 1) },
     { key: 'presence', label: 'Presence', cls: 'num', html: (x) => `${bar(x.presence, 1)} ${pct(x.presence)}` },
     { key: 'winRate', label: 'Win %', cls: 'num', html: (x) => pct(x.winRate, 1) },
-    { key: 'adjWin', label: 'Adj. win %', cls: 'num', html: (x) => pct(x.adjWin, 1) },
+    { key: 'adjWin', label: pm ? 'Strength' : 'Adj. win %', cls: 'num', html: (x) => pct(x.adjWin, 1) },
+    ...(pm ? [{ key: 'patchShift', label: 'Patch effect', cls: 'num', value: (x) => x.patchShift || 0, html: (x) => (Math.abs(x.patchShift || 0) < 0.005 ? '–' : `<span class="${x.patchShift > 0 ? 'pos' : 'neg'}" title="${esc(patchShiftTitle(x))}">${x.patchShift > 0 ? '+' : ''}${(x.patchShift * 100).toFixed(1)}</span>`) }] : []),
     { key: 'kda', label: 'K/D', cls: 'num', html: (x) => num(x.kda, 2) },
     { key: 'power', label: 'Power', cls: 'num', html: (x) => num(x.power * 100) },
   ], { limit: 100 })}`;
