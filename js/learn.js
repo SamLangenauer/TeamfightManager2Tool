@@ -7,7 +7,7 @@ import { local } from './store.js';
 import { PatchMeta, PATCH_DECAY, PRIOR_K, TAG_SHIFT, LEAGUE_W, REGION_W, PRES_W, PRES_HALF, noteDirection, statShift } from './patchmeta.js';
 
 export const FEATURES = [
-  { key: 'fit', label: 'Player and role fit' },
+  { key: 'fit', label: 'Role fit' },
   { key: 'meta', label: 'Champion strength' },
   { key: 'synergy', label: 'Synergy' },
   { key: 'counter', label: 'Matchups' },
@@ -34,7 +34,6 @@ export class Learner {
     this.stats = m.champStats(m.games);
     const { syn, vs } = m.pairStats(m.games);
     this.syn = syn; this.vs = vs;
-    this.comfortCache = new Map();
     // champion strength as it stood when each game was played (its own patch, its league)
     this.gameStr = prefixStrength(m);
     // and as it stands now, for your drafts: the latest patch, your league
@@ -62,27 +61,6 @@ export class Learner {
     this.retrain();
   }
 
-  // Same formula as Model.comfort, but able to leave one game out so the
-  // player's result in that game does not leak into its own prediction.
-  comfort(aid, c, ex) {
-    const key = aid + '|' + c;
-    let base = this.comfortCache.get(key);
-    if (!base) {
-      const a = this.m.athletes[aid];
-      let g = 0, w = 0; const games = new Map();
-      for (const l of a?.log || []) if (l.champ === c) { g++; if (l.win) w++; games.set(l.g, l.win); }
-      base = { prof: a?.prof?.[c]?.[0] ?? 50, g, w, games, ok: !!a };
-      this.comfortCache.set(key, base);
-    }
-    if (!base.ok) return 0;
-    let { g, w } = base;
-    if (ex && base.games.has(ex)) { g--; if (base.games.get(ex)) w--; }
-    const profScore = Math.max(0, Math.min(1, (base.prof - 60) / 500));
-    const exp = Math.min(1, g / 8);
-    const form = g ? wr(w, g, 6) - 0.5 : 0;
-    return Math.max(0, Math.min(1, 0.65 * profScore + 0.25 * exp + 0.5 * form + 0.1));
-  }
-
   // Champion strength on the patch: for a pro game, from the games played before it on that
   // patch and older ones; for your drafts, the latest patch with your league counted extra.
   champWin(c, ex, side) {
@@ -106,9 +84,7 @@ export class Learner {
       for (let i = 0; i < perm.length; i++) {
         const c = picks[i], r = perm[i], s = this.stats[c];
         const aff = s ? (s.roles[r] + 0.5) / (s.picks + 2.5) : 0.2;
-        const aid = lineup?.[r];
-        const comfort = aid == null ? 0.4 : this.comfort(aid, c, ex);
-        v += Math.sqrt(aff) * (0.3 + 0.7 * comfort);
+        v += Math.sqrt(aff); // role fit only: proficiency known before a game does not predict wins
       }
       if (v > best) best = v;
     }

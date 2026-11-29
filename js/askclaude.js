@@ -46,7 +46,7 @@ function nameToId(m, s) {
 function playerLine(m, x, aid, role) {
   const a = m.athletes[aid];
   if (!a) return `  ${ROLES[role]}: (nobody set)`;
-  const pool = m.champPool(a, 6).map((p) => `${m.champName(p.c)} prof ${p.prof}${p.g ? `, ${p.w}-${p.g - p.w} in pro games` : ''}, comfort ${p.comfort.toFixed(2)}`).join('; ');
+  const pool = m.champPool(a, 6).map((p) => `${m.champName(p.c)} prof ${p.prof}${p.g ? `, ${p.w}-${p.g - p.w} in pro games` : ''}`).join('; ');
   return `  ${ROLES[role]}: ${a.name} (overall ${a.rating}, ${ROLES[role]} rating ${a.pos?.[role] ?? '?'}, best role ${ROLES[a.mainRole]}, age ${a.age ?? '?'}, impact ${r1(impactOf(m, a))}, mechanics ${mechOf(a) == null ? '?' : r1(mechOf(a))}). Attributes: ${attrText(a)}. Best champions: ${pool}`;
 }
 // All twelve player attributes (0-100), and the hidden ones the save holds.
@@ -219,7 +219,7 @@ function playerSections(x) {
   const f = winFactors(m);
   if (f) {
     const w = f.weights.map((v, i) => [STAT_LABELS[i], v]).filter(([, v]) => v > 0.005).sort((a, b) => b[1] - a[1]);
-    out.push(`WHICH PLAYER ATTRIBUTES WIN in this save (logistic fit on ${f.n} pro games, team average attribute gap vs result; share of the weight, attributes not listed showed no effect): ${w.map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(', ')}. "Impact" is a player's attributes weighted this way (0-100 scale). Champion proficiency on top of that: win rate by the player's proficiency on the champion played: ${f.profBuckets.map((b) => `${b.lo}${b.hi < 1e9 ? '-' + b.hi : '+'} ${b.g ? pct(b.w / b.g) : '–'} (${b.g})`).join(', ')}. "Mechanics" = the average of the first 8 attributes (Last hit to Concentration).`);
+    out.push(`WHICH PLAYER ATTRIBUTES WIN in this save (logistic fit on ${f.n} pro games, team average attribute gap vs result; share of the weight, attributes not listed showed no effect): ${w.map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(', ')}. "Impact" is a player's attributes weighted this way (0-100 scale). CHAMPION PROFICIENCY: ${f.profEffect ? `within the same player on the same patch, proficiency known before a game changed win chance by ${(f.profEffect.perDoubling * 100).toFixed(1)} points per doubling (t ${f.profEffect.t.toFixed(1)}, ${f.profEffect.n} picks; ${f.profEffect.sig ? 'a real effect' : 'no measurable effect'})` : 'not measured'}. A player's current proficiency only looks like it wins because it grows with every game played on the champion. The app's suggestions and win chance ignore proficiency. "Mechanics" = the average of the first 8 attributes (Last hit to Concentration).`);
   }
   // lanes: the players' mechanics gap, as the tactics page turns it into win chance
   const S = planStats(m);
@@ -242,7 +242,7 @@ function playerSections(x) {
   // the win model itself
   if (L?.w) {
     const mp = modelParts(L, { us: st.us.picks, them: st.them.picks, lineupUs: engine.lineup.us, lineupThem: engine.lineup.them, sideA: D.side === 'A', roles: D.roles });
-    out.push(`WIN MODEL: logistic regression on ${L.pro.length} pro games${L.mine.length ? ` and ${L.mine.length} of Sam's games (x5)` : ''}, log-odds shrunk by ${r1(L.temp ?? 1)} for calibration. Inputs are our side minus theirs. For this draft: ${mp.parts.map((p) => `${p.part} ${p.logOdds >= 0 ? '+' : ''}${p.logOdds}`).join(', ')} -> ${mp.winChance}%. "Player and role fit" = each player's comfort on the champion in the role they play it (proficiency, pro games, form) times how often that champion is played in that role; "Player strength" = lineup rating gap. Use win_chance with roles or lineup to test swaps.`);
+    out.push(`WIN MODEL: logistic regression on ${L.pro.length} pro games${L.mine.length ? ` and ${L.mine.length} of Sam's games (x5)` : ''}, log-odds shrunk by ${r1(L.temp ?? 1)} for calibration. Inputs are our side minus theirs. For this draft: ${mp.parts.map((p) => `${p.part} ${p.logOdds >= 0 ? '+' : ''}${p.logOdds}`).join(', ')} -> ${mp.winChance}%. "Role fit" = how often each champion is played in the role it is placed in (no proficiency); "Player strength" = lineup rating gap. Use win_chance with roles or lineup to test swaps.`);
   }
   return out;
 }
@@ -251,7 +251,7 @@ const RULES = `You are the draft analyst inside "TFM2 Analyst", a fan-made compa
 
 How to answer:
 - Lead with the answer in the first line (a champion, a ban, yes or no). Then at most 3 short bullets of reasons. Stay under about 120 words unless Sam asks for more.
-- Be a moneyball analyst: lean on the numbers in the data (win rates and their sample sizes, the app's win chance, player proficiency and pro records). Say when a sample is small. Reputation and feelings do not count.
+- Be a moneyball analyst: lean on the numbers in the data (champion win rates and their sample sizes, matchups, the app's win chance). Picks are about champion strength: never argue for or against a pick from a player's proficiency or comfort, since proficiency does not predict wins in this save (see CHAMPION PROFICIENCY). Players matter through their attributes and role. Say when a sample is small. Reputation and feelings do not count.
 - You have every champion's real stats on this patch (CHAMPION STATS: HP, armor, MR, damage, range, with ranks against all champions) and this patch's exact stat changes. For questions about a champion's kit, abilities, how tough or squishy it is, its patch history or item builds, call champion_kit. Results tell you what wins; stats tell you why. When they disagree (a nerfed champion still winning), say both and say which games the results come from.
 - You also have every lineup player's twelve attributes (Skill accuracy, Skill dodge, Positioning, Mental, Judgement and so on), which attributes actually win in this save, the lane-by-lane player matchups, the app's tactics, and the win model's parts. For any other player or team, or the transfer market, call player_info, team_info or market. To check a role swap, a different player in a role, or other picks, call win_chance with roles or lineup: never say you cannot run it.
 - Roles: OUR ROLE LAYOUT gives the model's best layout for our picks. The layout the app shows is often not the best. For any question about who plays what, first give the model's best layout and its win chance, then judge Sam's idea against that best layout (call best_roles or win_chance). Never call a layout the one to keep, or advise against an idea, without saying how it ranks against the best. If Sam's idea is the best layout, say so plainly.

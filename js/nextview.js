@@ -87,7 +87,7 @@ export function nextView(m) {
 
   <div class="card">
     <h2>Champion training</h2>
-    <p class="muted small">The strongest champions in each role on patch ${esc(x.patchLabel)} (${x.games} games, smoothed win rate 52% or more), and your starter's proficiency on each. In pro games a player on a champion with under 100 proficiency wins ${pct(bucketWr(F, 0))}, with ${KNOWN} to 349 ${pct(bucketWr(F, 2))}, with 500 or more ${pct(bucketWr(F, 4))}. Green means ${KNOWN} or more.</p>
+    <p class="muted small">The strongest champions in each role on patch ${esc(x.patchLabel)} (${x.games} games, smoothed win rate 52% or more), and your starter's proficiency on each.${F?.profEffect?.sig ? '' : ' Proficiency known before a game has not shown an effect on wins in this save, so training adds pick options rather than win chance.'} Green means ${KNOWN} or more.</p>
     ${coverage}
     <h2 style="margin-top:14px">What to train</h2>
     ${x.training.slice(0, 8).map((a) => actionCard(m, a)).join('') || '<p class="small">Your five already cover the strong champions in their roles.</p>'}
@@ -132,5 +132,4 @@ export function nextView(m) {
 }
 
 const sigmoid10 = (F) => 1 / (1 + Math.exp(-F.bImp * 10 / 5)) - 0.5;
-const bucketWr = (F, i) => { const b = F?.profBuckets?.[i]; return b && b.g ? b.w / b.g : null; };
 const ordinal = (n) => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');

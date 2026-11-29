@@ -66,7 +66,6 @@ function ensure(m, r) {
     if (!D.lineup || D.lineup.key !== key) D.lineup = { key, us: engine.lineup.us, them: engine.lineup.them };
   }
   engine.lineup = { us: D.lineup.us.slice(), them: D.lineup.them.slice() };
-  engine.comfortCache.clear();
   D.roles = D.roles || { us: {}, them: {} };
   D.tactics = D.tactics || {};
   engine.fixed = D.roles;
@@ -241,7 +240,7 @@ export function draftView(m, r, app) {
     return `<div class="matchup">${ROLES.map((_, r) => row('us', r) + row('them', r)).join('')}</div>`;
   };
 
-  const partLabel = { patchStrength: 'Strength this patch', proBans: 'Teams ban it this patch', denySeries: 'Gone for them all series', saveForLater: 'Save for later games', meta: 'Meta', fit: 'Player and role fit', synergy: 'Synergy with your picks', counter: 'Against their picks', comp: 'Team composition', habit: 'Team habit', deny: 'Denies them', threat: 'Their pick value', comfortPick: 'Their comfort pick', oftenBannedVsThem: 'Usually banned vs them', ownLoss: 'You lose it too', yours: 'Your results' };
+  const partLabel = { patchStrength: 'Strength this patch', proBans: 'Teams ban it this patch', denySeries: 'Gone for them all series', saveForLater: 'Save for later games', meta: 'Meta', fit: 'Role fit', synergy: 'Synergy with your picks', counter: 'Against their picks', comp: 'Team composition', habit: 'Team habit', deny: 'Denies them', threat: 'Their pick value', comfortPick: 'Their comfort pick', oftenBannedVsThem: 'Usually banned vs them', ownLoss: 'You lose it too', yours: 'Your results' };
   const canAsk = askAvailable();
   const patchLine = (c) => {
     const x = engine.stats[c]; if (!engine.pm || !x) return '';
@@ -417,7 +416,7 @@ export function draftView(m, r, app) {
     body = patchTab(m);
   } else if (tab === 'lineup') {
     body = `<div class="lineups"><div class="mu-head"><strong>${esc(m.teamName(D.us))}</strong><strong>${esc(m.teamName(D.opp))}</strong></div>${matchup(true)}</div>
-      <p class="muted small">Who plays each role, listed like the game's Matchup panel. Suggestions use these players' champion skill and role fit.</p>`;
+      <p class="muted small">Who plays each role, listed like the game's Matchup panel.</p>`;
   } else {
     body = `<div class="card"><h2>Draft settings</h2><div class="filters">
       <label>Bans each ${select('bansPer', [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']], D.bansPer, 'data-draft="setup"')}</label>
