@@ -236,7 +236,7 @@ function playerSections(x) {
     try {
       const byRole = (who) => { const b = [null, null, null, null, null]; st[who].picks.forEach((c, i) => { const r = assigned[who].roles[i]; if (r != null) b[r] = c; }); return b; };
       const plan = recommendTactics(m, { byRole: byRole('us'), lineup: engine.lineup.us }, { byRole: byRole('them'), lineup: engine.lineup.them }, results.all().filter((h) => h.us === D.us));
-      out.push(`APP TACTICS for the picks so far: ${TACTICS.map((t) => { const o = plan.tactics[t.key]; return o ? `${t.name}: ${t.opts[o.choice]} (${o.reason}${o.record ? ` Your record with it: ${o.record.w}-${o.record.g - o.record.w}.` : ''})` : null; }).filter(Boolean).join(' | ')}. Split push order: ${plan.traits.splitRank.slice(0, 3).map((q) => q.why).join(' ')}`);
+      out.push(`APP TACTICS for the picks so far: ${TACTICS.map((t) => { const o = plan.tactics[t.key]; return o ? `${t.name}: ${t.opts[o.choice]} (${o.reason} Based on: ${(o.basis || []).join('; ')}.${o.record ? ` Your record with it: ${o.record.w}-${o.record.g - o.record.w}.` : ''})` : null; }).filter(Boolean).join(' | ')}. Split push order: ${plan.traits.splitRank.slice(0, 3).map((q) => q.why).join(' ')}`);
     } catch { /* tactics need both lineups */ }
   }
   // the win model itself
