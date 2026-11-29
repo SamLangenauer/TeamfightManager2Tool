@@ -304,7 +304,6 @@ td span.pos { color: var(--win); } td span.neg { color: var(--loss); }
 .tactics-grid { display: grid; grid-template-columns: 1fr 1fr 1fr 1.25fr; gap: 8px; }
 .tactics-grid > div { background: var(--panel2); border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .tgroup h3 { font-size: 12.5px; margin: 0 0 3px; cursor: help; }
-.tgroup .tbasis { margin: 3px 2px 0; line-height: 1.35; font-size: 11px; }
 .topts { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 6px; padding: 2px; }
 .topt { background: transparent; border: 0; border-radius: 4px; padding: 1px 6px; line-height: 1.35; font-size: 12.5px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topt.on { background: var(--text); color: var(--bg); font-weight: 600; }

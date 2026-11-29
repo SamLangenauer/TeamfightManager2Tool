@@ -302,16 +302,14 @@ export function draftView(m, r, app) {
       const t = T[key]; const rec = plan.tactics[key]; const cur = D.tactics[key] || rec.choice;
       const why = rec.reason + (rec.record ? ` You are ${rec.record.w}–${rec.record.g - rec.record.w} when you used it (the draft-time win chances added up to ${rec.record.exp.toFixed(1)} wins).` : '');
       return `<div class="tgroup"><h3 title="${esc(why)}">${esc(t.name)} <span class="kit-q">ⓘ</span></h3><div class="topts">${Object.entries(t.opts).map(([k, v]) =>
-        `<button class="topt ${k === cur ? 'on' : ''}" data-action="tactic-set" data-k="${key}" data-v="${k}" title="${k === rec.choice ? 'Suggested. ' + esc(why) : k === rec.rule ? 'What the rules suggest before your results' : 'Not the suggestion'}">${esc(v)}${k === rec.choice ? ' <span class="star">★</span>' : ''}${k === rec.choice && rec.rule !== rec.choice ? ' <span class="muted small">your results</span>' : ''}</button>`).join('')}</div>${pusherRows(key, cur)}
-        <div class="tbasis muted small" title="${esc(why)}">${rec.rule !== rec.choice ? 'From your results. ' : 'Rule. '}Based on ${esc(rec.basis.join('; '))}.${rec.record ? ` You: ${rec.record.w}–${rec.record.g - rec.record.w}, expected ${rec.record.exp.toFixed(1)} wins.` : ''}</div></div>`;
+        `<button class="topt ${k === cur ? 'on' : ''}" data-action="tactic-set" data-k="${key}" data-v="${k}" title="${k === rec.choice ? 'Suggested. ' + esc(why) : k === rec.rule ? 'What the rules suggest before your results' : 'Not the suggestion'}">${esc(v)}${k === rec.choice ? ' <span class="star">★</span>' : ''}${k === rec.choice && rec.rule !== rec.choice ? ' <span class="muted small">your results</span>' : ''}</button>`).join('')}</div>${pusherRows(key, cur)}</div>`;
     };
     const tactics = `<div class="tactics-grid">
       <div>${group('focused')}${group('early_jungle')}${group('early_serpen')}${group('early_serpen_top')}</div>
       <div>${group('minion_wave')}${group('object_buildup')}${group('object_finish')}</div>
       <div>${group('morgard_use')}${group('tower_press')}${group('defense')}</div>
       <div>${group('game_finish')}<div class="tgroup"><h3>Matchup</h3>${matchup()}</div></div>
-    </div>
-    <p class="muted small">★ is the suggestion; the line under each setting says which champions and players drove it. Click to change it. The settings are read from both drafts first: early power at level 3 and growth per level from the patched stats, gap closers, crowd control and burst for ganks, immobile laners as gank targets, duelists and their lane opponents for splits, teamfight, dive and range from the kits. Player gaps adjust the lanes and keep a much weaker team together. <strong>No setting is tested on results</strong>, because the save does not record which tactics anyone used; what is checked against pro games is marked in the line. Your recorded games are the only results it learns from.</p>`;
+    </div>`;
 
     const mathOn = !!(m.kits && m.items);
     const enemyTc = sides && compModel(m) ? teamComp(compModel(m), st.them.picks) : null;
