@@ -245,12 +245,12 @@ export function recommendTactics(m, us, them, history = []) {
   const rm = cm ? rangeMatchups(cm, us.byRole, them.byRole) : null;
   // With weaker players, splitting up hands them the 1v1s and pick-offs where the skill gap shows most,
   // so stay together whatever the draft is built for.
-  if (scale < -0.03) {
+  if (scale < -0.05) {
     const why = `Their players are stronger (${f(-scale)}), and alone each of yours is easy to catch, so stay together.`;
     if (out.object_buildup.choice === 'split') pick('object_buildup', 'gather', why);
     if (out.morgard_use.choice !== 'gather') pick('morgard_use', 'gather', why);
     if (out.defense.choice === 'battle') pick('defense', 'gather', why);
-    if (out.early_jungle.choice === 'counter_jungle') pick('early_jungle', 'growth_and_cover', why);
+    if (out.early_jungle.choice === 'counter_jungle' && (jg < 0.1 || scale < -0.15)) pick('early_jungle', 'growth_and_cover', why);
     if (out.early_serpen.choice !== 'giveup' && bot < 0) pick('early_serpen', 'giveup', `Their players are stronger (${f(-scale)}) and your bottom side is not ahead, so do not walk into an early fight at Serpen.`);
     if (out.early_serpen.choice === 'giveup') pick('early_serpen_top', 'giveup', 'With Serpen conceded, keep the top laner farming.');
   }
@@ -276,6 +276,25 @@ export function recommendTactics(m, us, them, history = []) {
     if (!tough(c)) bits.push('too fragile to be left alone');
     return { r, c, ok, score: score + (ok ? 10 : 0), why: `${name(c)}: ${bits.join(', ') || 'nothing stands out alone'}.` };
   }).filter(Boolean).sort((a, b) => b.score - a.score);
+
+  // What each setting was based on, shown under it on the Draft page. Inputs marked "tested" were
+  // checked against pro results; the step from inputs to a setting is a rule, because the save does
+  // not record which tactics anyone used, so no setting has been tested on results.
+  const pts = (x) => (x == null ? '?' : `${x >= 0 ? '+' : ''}${x.toFixed(0)}`);
+  const laneTxt = known.length ? `player gaps top ${pts(gaps[0])}, jungle ${pts(gaps[1])}, mid ${pts(gaps[2])}, bot ${pts(gaps[3])}, support ${pts(gaps[4])} (tested)` : 'no lineups set, so no player gaps';
+  const teamTxt = teamGap == null ? 'no lineups set, so no team gap' : `team gap ${pts(teamGap)} points = ${f(scale)} win chance (tested)`;
+  const fightTxt = `teamfight ${fightUs.toFixed(1)} vs ${fightThem.toFixed(1)} from ${fightWhat} (untested)`;
+  const sideTxt = squishy ? 'team too squishy to split' : duelists.length ? `can hold a side lane: ${duelists.map(name).join(', ')}` : 'nobody who can hold a side lane alone';
+  const compTxt = tu ? `draft style ${COMPS[tu.main].name.toLowerCase()} (untested)` : null;
+  const BASIS = {
+    focused: [laneTxt], early_jungle: [laneTxt, ganker ? 'jungler can gank' : 'jungler is not a ganker'],
+    early_serpen: [laneTxt, teamTxt], early_serpen_top: [laneTxt],
+    object_buildup: [sideTxt, fightTxt, teamTxt, compTxt], object_finish: [fightTxt, compTxt],
+    minion_wave: [teamTxt], game_finish: [teamTxt], morgard_use: [sideTxt, teamTxt, compTxt],
+    tower_press: [`${dive} divers, ${poke} long-range damage dealers`, rm ? `range edge ${rm.team.toFixed(2)}` : null, compTxt],
+    defense: [teamTxt, fightTxt, kit ? `${theirDivers} enemy divers vs ${ourCarries} of your carries` : null],
+  };
+  for (const t of TACTICS) out[t.key].basis = BASIS[t.key].filter(Boolean);
 
   // Your results: each option's record against the win chance you had at draft time.
   const learned = tacticRecord(history);
