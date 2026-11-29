@@ -9,7 +9,6 @@ const mean = (a) => (a.length ? sum(a) / a.length : 0);
 
 export const KNOWN = 200; // proficiency from which pros win more often than they lose on a champion
 export const TARGET = 300; // a realistic training goal
-const PROF_CAP = 600; // proficiency gains flatten out well before the 990 maximum
 const MIN_ROLE = 75; // role rating needed to play a role at all
 
 // Logistic regression with no intercept on side differences. Returns weights per raw unit.
@@ -57,8 +56,7 @@ export function winFactors(m) {
     const statOf = (p) => p.stat || A[p.aid]?.stat;
     if (ps.some((side) => side.some((p) => !statOf(p)))) continue;
     const st = g.teamStat || ps.map((side) => Array.from({ length: 12 }, (_, i) => mean(side.map((p) => statOf(p)[i]))));
-    const prof = ps.map((side, s) => mean(side.map((p, i) => Math.min(PROF_CAP, A[p.aid]?.prof?.[g.picks[s][i]]?.[0] ?? 50))));
-    rows.push({ st, prof, y: g.winner === 0 ? 1 : 0 });
+    rows.push({ st, y: g.winner === 0 ? 1 : 0 });
   }
   if (rows.length < 100) return (m._winFactors = null);
   const Y = rows.map((r) => r.y);
@@ -68,9 +66,8 @@ export function winFactors(m) {
   const total = sum(pos) || 1;
   const weights = pos.map((v) => v / total); // shares; impact = weighted average of stats, on the same 0-100 scale
   const impactOfStats = (s) => sum(s.map((v, i) => v * weights[i]));
-  // joint model: lineup impact and champion proficiency
-  const Xj = rows.map((r) => [impactOfStats(r.st[0]) - impactOfStats(r.st[1]), (r.prof[0] - r.prof[1]) / 100]);
-  const [bImp, bProf] = logit(Xj, Y, 400);
+  // lineup impact alone (current proficiency is hindsight, see proficiencyEffect)
+  const [bImp] = logit(rows.map((r) => [impactOfStats(r.st[0]) - impactOfStats(r.st[1])]), Y, 400);
   // honest check on the newest 20%: impact against the plain average
   const cut = Math.floor(rows.length * 0.8);
   const Xa = rows.map((r) => [mean(r.st[0]) - mean(r.st[1])]);
@@ -79,14 +76,8 @@ export function winFactors(m) {
   const Xi = rows.map((r) => [sum(r.st[0].map((v, i) => v * wPos[i] / wSum)) - sum(r.st[1].map((v, i) => v * wPos[i] / wSum))]);
   const accImpact = accuracy(logit(Xi.slice(0, cut), Y.slice(0, cut)), Xi.slice(cut), Y.slice(cut));
   const accAvg = accuracy(logit(Xa.slice(0, cut), Y.slice(0, cut)), Xa.slice(cut), Y.slice(cut));
-  // win rate by the player's proficiency on the champion they played
-  const B = [[0, 100], [100, 200], [200, 350], [350, 500], [500, 1e9]].map(([lo, hi]) => ({ lo, hi, g: 0, w: 0 }));
-  for (const g of m.games) for (const s of [0, 1]) g.picks[s].forEach((c, i) => {
-    const p = g.players[s][i]; if (!p) return;
-    const v = A[p.aid]?.prof?.[c]?.[0] ?? 50; const b = B.find((x) => v >= x.lo && v < x.hi);
-    b.g++; if (g.winner === s) b.w++;
-  });
-  return (m._winFactors = { weights, raw, bImp, bProf, accImpact, accAvg, n: rows.length, test: rows.length - cut, profBuckets: B });
+  const profEffect = proficiencyEffect(m);
+  return (m._winFactors = { weights, raw, bImp, accImpact, accAvg, n: rows.length, test: rows.length - cut, profEffect });
 }
 
 export function impactOf(m, a) {
@@ -97,8 +88,44 @@ export function impactOf(m, a) {
 }
 // Win chance change from swapping one player for another of `delta` more impact.
 export const winGainImpact = (f, delta) => (f ? sigmoid(f.bImp * delta / 5) - 0.5 : 0);
-// Win chance change in games where one player is on a champion with `delta` more proficiency.
-export const winGainProf = (f, delta) => (f ? sigmoid(f.bProf * delta / 100 / 5) - 0.5 : 0);
+// Win chance change in games where one player is on a champion at `to` proficiency instead of `from`.
+// Uses the honest estimate below, and nothing unless it is clearly above zero.
+export const winGainProf = (f, from, to) => {
+  const e = f?.profEffect; if (!e || !e.sig || e.perDoubling <= 0) return 0;
+  return e.perDoubling * Math.log2(Math.max(30, to) / Math.max(30, from));
+};
+
+// Does knowing a champion well win games? A player's current proficiency looks like it does
+// (high-proficiency picks win far more), but it is hindsight: proficiency grows with every game
+// played on the champion, and players keep playing what works. So this uses only what was
+// known before each game: the player's starting proficiency on the champion and the games
+// already played on it, compared within the same player on the same patch (which takes out
+// the player's own skill, team and patch). Linear probability: win chance points per doubling.
+export function proficiencyEffect(m) {
+  const before = new Map(), groups = new Map();
+  for (const g of m.games) {
+    for (const s of [0, 1]) g.picks[s].forEach((c, i) => {
+      const p = g.players[s][i]; const a = p && m.athletes[p.aid]; if (!a) return;
+      const key = p.aid + '|' + c, n = before.get(key) || 0;
+      const k = p.aid + '|' + g.patch;
+      (groups.get(k) || groups.set(k, []).get(k)).push([Math.log2(Math.max(30, a.prof?.[c]?.[1] ?? 80)), Math.min(n, 20) / 10, g.winner === s ? 1 : 0]);
+    });
+    for (const s of [0, 1]) g.picks[s].forEach((c, i) => { const p = g.players[s][i]; if (p) { const key = p.aid + '|' + c; before.set(key, (before.get(key) || 0) + 1); } });
+  }
+  const X = [], Y = [];
+  for (const list of groups.values()) {
+    if (list.length < 5) continue;
+    const mu = [0, 1, 2].map((j) => mean(list.map((r) => r[j])));
+    for (const r of list) { X.push([r[0] - mu[0], r[1] - mu[1]]); Y.push(r[2] - mu[2]); }
+  }
+  if (X.length < 1000) return null;
+  const b = ols(X, Y);
+  let sse = 0, s00 = 0, s01 = 0, s11 = 0;
+  X.forEach((x, i) => { const e = Y[i] - b[0] * x[0] - b[1] * x[1]; sse += e * e; s00 += x[0] * x[0]; s01 += x[0] * x[1]; s11 += x[1] * x[1]; });
+  const se = Math.sqrt((sse / (X.length - 2)) * s11 / (s00 * s11 - s01 * s01));
+  const t = b[0] / se;
+  return { perDoubling: b[0], perTenGames: b[1], t, n: X.length, sig: t >= 2 };
+}
 
 // ---------- salaries ----------
 // What the market pays for a player, fitted on every contract in the save.
@@ -163,11 +190,11 @@ export function managerAdvice(m, opts = {}) {
       if (knownBy(x.c).length) continue; // someone else in the five already plays it
       const dislikes = a.dislike?.includes(x.c), likes = a.like?.includes(x.c);
       if (dislikes) { training.push({ cat: 'experience', gain: 0, title: `${a.name} dislikes ${m.champName(x.c)}, a strong ${role} pick`, why: `It wins ${(x.win * 100).toFixed(0)}% in ${role} on patch ${patchLabel}, but training a champion the player dislikes is bad for them. Pick it with someone else, or leave it.`, players: [a.id], champ: x.c }); continue; }
-      const gain = winGainProf(f, Math.min(TARGET, PROF_CAP) - Math.min(p, PROF_CAP));
+      const gain = winGainProf(f, p, TARGET);
       const base = a.prof?.[x.c]?.[1] ?? 80;
-      training.push({ cat: 'training', gain, rank: gain * (x.win - 0.45) / 0.1 * (1 - 0.5 * x.ban), champ: x.c, win: x.win, ban: x.ban, players: [a.id], prof: p, base, likes,
+      training.push({ cat: 'training', gain, rank: (gain + 0.01) * (x.win - 0.45) / 0.1 * (1 - 0.5 * x.ban), champ: x.c, win: x.win, ban: x.ban, players: [a.id], prof: p, base, likes,
         title: `Train ${m.champName(x.c)} on ${a.name} (${role})`,
-        why: `${m.champName(x.c)} wins ${(x.win * 100).toFixed(0)}% in ${role} over ${x.games} games on patch ${patchLabel}${x.ban >= 0.3 ? ` (banned in ${(x.ban * 100).toFixed(0)}% of games)` : ''}, and nobody in your five plays it. ${a.name} is at ${p} proficiency; at ${TARGET} it's worth about ${(gain * 100).toFixed(1)} points of win chance in every game you pick it.${likes ? ` ${a.name} likes this champion.` : ''}${base > 80 ? ` Starting proficiency ${base}, above the usual 80.` : ''}` });
+        why: `${m.champName(x.c)} wins ${(x.win * 100).toFixed(0)}% in ${role} over ${x.games} games on patch ${patchLabel}${x.ban >= 0.3 ? ` (banned in ${(x.ban * 100).toFixed(0)}% of games)` : ''}, and nobody in your five plays it. ${a.name} is at ${p} proficiency${gain > 0 ? `; at ${TARGET} it's worth about ${(gain * 100).toFixed(1)} points of win chance in every game you pick it` : ''}.${likes ? ` ${a.name} likes this champion.` : ''}${base > 80 ? ` Starting proficiency ${base}, above the usual 80.` : ''}` });
       if (++n >= 2) break;
     }
     // champions they have trained that are weak now

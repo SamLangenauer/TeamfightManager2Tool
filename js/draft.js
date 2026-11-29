@@ -56,20 +56,13 @@ export class DraftEngine {
     this.tend = { us: model.teamTendencies(us, model.games), them: model.teamTendencies(them, model.games) };
     this.teamGames = { us: model.teamGames.get(us)?.length || 0, them: model.teamGames.get(them)?.length || 0 };
     this.lineup = { us: (model.starters.get(us) || []).slice(), them: (model.starters.get(them) || []).slice() };
-    this.comfortCache = new Map();
   }
 
   aff(c, r) { const s = this.stats[c]; return (s.roles[r] + 0.5) / (s.picks + 2.5); }
-  comfort(aid, c) {
-    const key = aid + '|' + c;
-    if (!this.comfortCache.has(key)) this.comfortCache.set(key, this.m.comfort(this.m.athletes[aid], c));
-    return this.comfortCache.get(key);
-  }
-  fit(side, c, r) {
-    const aid = this.lineup[side][r];
-    const comfort = aid == null ? 0.4 : this.comfort(aid, c);
-    return Math.sqrt(this.aff(c, r)) * (0.3 + 0.7 * comfort);
-  }
+  // Role fit: how often the champion is played in that role. A player's proficiency on the
+  // champion is left out on purpose: known before a game, it does not predict who wins in pro
+  // games (see proficiencyEffect in manager.js), so picks follow the champions, not the players.
+  fit(side, c, r) { return Math.sqrt(this.aff(c, r)); }
   // Best role assignment for a list of picks; returns value and roles.
   assign(side, picks) {
     if (picks.length > 5) picks = picks.slice(0, 5);
@@ -111,7 +104,8 @@ export class DraftEngine {
     parts.counter = ctrN ? (ctr / ctrN) * 120 : 0;
     parts.comp = this.compScore(mine, c);
     const t = this.tend[side]; const tg = this.teamGames[side] || 1;
-    parts.habit = Math.min(1, (t.picks[c] || 0) / tg * 3) * 6; // teams lean on what they practice
+    // what a team plays often: a guide to what the other side will pick, not a reason for us to
+    if (side !== 'us') parts.habit = Math.min(1, (t.picks[c] || 0) / tg * 3) * 6;
     const L = this.learner;
     if (L) {
       // weights learned from pro games and your recorded results
@@ -146,19 +140,11 @@ export class DraftEngine {
     const left = this.seriesLeft || 0;
     const rows = this.available(state, side).map((c) => {
       const r = this.pickScore(state, side, c);
-      // comfort counts for less on a champion that is weak this patch (and a bit more on a strong one)
-      const v = this.viability(c);
-      if (Math.abs(v - 1) > 0.05) r.parts.patchStrength = Math.max(0, r.parts.fit) * (v - 1) * 0.5;
       // deny value: how much the other side would want it
       const theirs = state[other].picks.length < 5 && this.canPick(other, c) ? this.pickScore(state, other, c) : null;
       r.parts.deny = theirs ? Math.max(0, theirs.total) * 0.15 : 0;
       // hard fearless: taking it also keeps it from them for the rest of the series
       if (theirs && left && this.fearless === 'hard') r.parts.denySeries = Math.max(0, theirs.total) * 0.05 * left;
-      // fearless: spending a player's best champion now leaves less for later games
-      if (left && this.fearless !== 'off' && r.player != null) {
-        const comfort = this.comfort(r.player, c);
-        if (comfort > 0.5) r.parts.saveForLater = -(comfort - 0.5) * 6 * left;
-      }
       r.total = Object.values(r.parts).reduce((a, b) => a + b, 0);
       return r;
     });
